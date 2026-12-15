@@ -1,0 +1,17 @@
+[package]
+name = "nav-oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SEP-40 NAV Oracle with continuous yield accrual, multi-source median cross-check, jump clamping, and new-borrow risk guards for Stellar RWAs."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = "1"
