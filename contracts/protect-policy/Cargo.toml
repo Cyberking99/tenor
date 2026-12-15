@@ -1,0 +1,16 @@
+[package]
+name = "protect-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OpenZeppelin v0.8 Smart Account Policy scoping Tenor Auto-Protect keeper permissions to atomic_deleverage under health-factor and rolling-cap guards."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
