@@ -1,0 +1,16 @@
+[package]
+name = "mock-rwa-token"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Testnet SEP-41 mock regulated T-bill RWA token with allowlist and clawback flags (mirrors SAFO/USDY/BENJI compliance properties)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
