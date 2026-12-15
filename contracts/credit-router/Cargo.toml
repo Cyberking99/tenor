@@ -1,0 +1,19 @@
+[package]
+name = "credit-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Guarded Borrow-to-Pay, always-open Repay, and atomic deleverage router over Blend v2 using Tenor's SEP-40 nav-oracle."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+nav-oracle = { path = "../nav-oracle" }
+mock-rwa-token = { path = "../mock-rwa-token" }
+rwa-vault = { path = "../rwa-vault" }
