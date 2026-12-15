@@ -26,5 +26,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Unit & integration tests
         run: cargo test --workspace
+      - name: Install Stellar CLI 30.0.1
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin" stellar
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build Soroban WASM
-        run: cargo build --workspace --target wasm32v1-none --release
+        run: stellar contract build
