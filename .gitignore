@@ -1,0 +1,28 @@
+# Rust / Soroban
+/target
+**/*.rs.bk
+*.pdb
+
+# Node / pnpm / Next.js
+node_modules/
+.pnpm-store/
+.next/
+dist/
+out/
+.turbo/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Stellar CLI local state
+.stellar/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
