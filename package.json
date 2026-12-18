@@ -15,7 +15,7 @@
     "scenarios": "tsx scripts/scenarios.ts",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "demo": "echo 'Web app coming in Phase 2 — run pnpm contracts:test to verify contracts'"
+    "demo": "pnpm --filter @tenor/web dev"
   },
   "devDependencies": {
     "@stellar/stellar-sdk": "17.4.0",
