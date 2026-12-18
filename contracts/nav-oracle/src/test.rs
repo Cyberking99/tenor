@@ -101,9 +101,16 @@ fn sep40_metadata_and_smooth_yield_accrual() {
     assert_eq!(client.base(), Asset::Other(symbol_short!("USD")));
     assert_eq!(client.assets().len(), 1);
 
-    // At t0, price == $1.00
+    // At t0, price == $1.00; remains deterministic within the 300s SEP-40 resolution window
+    // so Soroban simulation-to-inclusion auth trees never break on 5-second ledger ticks.
     let p0 = client.lastprice(&rwa).unwrap();
     assert_eq!(p0.price, ONE_14);
+    env.ledger().set_timestamp(t0 + 120);
+    assert_eq!(client.lastprice(&rwa).unwrap().price, ONE_14);
+    env.ledger().set_timestamp(t0 + 299);
+    assert_eq!(client.lastprice(&rwa).unwrap().price, ONE_14);
+    env.ledger().set_timestamp(t0 + 300);
+    assert!(client.lastprice(&rwa).unwrap().price > ONE_14);
 
     // After 1 day (86,400s) at 4.50% APR: +$0.00012328767123...
     env.ledger().set_timestamp(t0 + 86_400);

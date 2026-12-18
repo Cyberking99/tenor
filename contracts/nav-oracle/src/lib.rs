@@ -317,10 +317,11 @@ impl NavOracle {
 
         let now = env.ledger().timestamp();
         let nav_age_secs = now.saturating_sub(config.base_timestamp);
+        let quantized_elapsed = Self::quantize_elapsed(&env, nav_age_secs);
         let accrued_price = compute_accrued_nav(
             config.base_nav,
             config.apr_bps,
-            nav_age_secs,
+            quantized_elapsed,
             config.max_age_secs,
         )?;
 
@@ -403,10 +404,11 @@ impl NavOracle {
             .get::<DataKey, NavConfig>(&DataKey::NavConfig(asset.clone()))
         {
             let elapsed = now.saturating_sub(config.base_timestamp);
+            let quantized_elapsed = Self::quantize_elapsed(&env, elapsed);
             let accrued = compute_accrued_nav(
                 config.base_nav,
                 config.apr_bps,
-                elapsed,
+                quantized_elapsed,
                 config.max_age_secs,
             )
             .ok()?;
@@ -559,5 +561,15 @@ impl NavOracle {
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+    }
+
+    /// Quantizes elapsed seconds down to SEP-40 `resolution` (e.g. 300s) so prices stay
+    /// deterministic between Soroban transaction simulation and ledger inclusion.
+    fn quantize_elapsed(env: &Env, elapsed_secs: u64) -> u64 {
+        let res = Self::resolution(env.clone()) as u64;
+        if res <= 1 {
+            return elapsed_secs;
+        }
+        (elapsed_secs / res) * res
     }
 }
