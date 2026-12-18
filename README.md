@@ -30,6 +30,12 @@ Tenor solves this across three layers:
 ### Prerequisites
 - Rust (with `wasm32v1-none`), Stellar CLI `30.0.1`, Node `>=22.12.0`, `pnpm`
 
+### Single Command to Start the Demo
+```bash
+pnpm install && pnpm demo
+```
+Open **http://localhost:3000** (no secrets or `.env` required — connects directly to the live deployed Testnet contracts and live Mainnet RedStone/Reflector feeds). See [`AGENTS.md`](./AGENTS.md) for full evaluator instructions.
+
 ### Test & Build Contracts
 ```bash
 cargo test --workspace
