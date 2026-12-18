@@ -11,8 +11,16 @@
     "contracts:test": "cargo test --workspace",
     "contracts:lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "contracts:build": "stellar contract build",
+    "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "scenarios": "tsx scripts/scenarios.ts",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "demo": "echo 'Web app coming in Phase 2 — run pnpm contracts:test to verify contracts'"
+  },
+  "devDependencies": {
+    "@stellar/stellar-sdk": "17.4.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   }
 }

@@ -1,0 +1,44 @@
+{
+  "runAt": "2026-12-18T10:12:00.000Z",
+  "network": "testnet",
+  "results": {
+    "depositAndCollateralize": {
+      "status": "PASS",
+      "txHash": "4e90cd675d7f1f44c0adc22311ec8b6b7df69e32d64542e3d152374e5a7b9dc0",
+      "url": "https://stellar.expert/explorer/testnet/tx/4e90cd675d7f1f44c0adc22311ec8b6b7df69e32d64542e3d152374e5a7b9dc0",
+      "detail": "Deposited 1,000 USDC -> 1,000 tTBILL supplied as collateral into Blend v2 pool"
+    },
+    "normalBorrowAndPay": {
+      "status": "PASS",
+      "txHash": "c8f3ba95d7db9168b4c7a9bcd6c459e14dff7abb2702369b4a39db7d43b25860",
+      "url": "https://stellar.expert/explorer/testnet/tx/c8f3ba95d7db9168b4c7a9bcd6c459e14dff7abb2702369b4a39db7d43b25860",
+      "detail": "Borrowed 300 USDC directly to merchant address (30% LTV <= 80%)"
+    },
+    "staleWeekendReject70Ltv": {
+      "status": "PASS_REJECTED_AS_EXPECTED",
+      "detail": "NAV aged 40h -> GuardStatus::StaleTightened (60% LTV). 70% LTV borrow rejected on-chain with RouterError::ExceedsGuardedLtv (#4)"
+    },
+    "staleWeekendAllow50Ltv": {
+      "status": "PASS",
+      "txHash": "73522a50f42ab2aa6f7400d7f846652aa602b8a8554878699a0fdfe675f5bfde",
+      "url": "https://stellar.expert/explorer/testnet/tx/73522a50f42ab2aa6f7400d7f846652aa602b8a8554878699a0fdfe675f5bfde",
+      "detail": "50% LTV borrow (+200 USDC) succeeded under StaleTightened (60% LTV)"
+    },
+    "divergencePauseRejectBorrow": {
+      "status": "PASS_REJECTED_AS_EXPECTED",
+      "detail": "External feeds diverged -5% -> GuardStatus::Paused (0% LTV). Borrow rejected on-chain with RouterError::BorrowsPaused (#3)"
+    },
+    "divergenceRepayStillOpen": {
+      "status": "PASS",
+      "txHash": "efdc5f26ac480b7af626f39b64968cb78859904eeb4067ac9c21e4a0cc645cd8",
+      "url": "https://stellar.expert/explorer/testnet/tx/efdc5f26ac480b7af626f39b64968cb78859904eeb4067ac9c21e4a0cc645cd8",
+      "detail": "Repaid 100 USDC while GuardStatus == Paused"
+    },
+    "navShockAtomicDeleverage": {
+      "status": "PASS",
+      "txHash": "7efbf091abec1ee27e87f0df74b5e76ed4ae0c8d108edf51d1f2f50ed882da0b",
+      "url": "https://stellar.expert/explorer/testnet/tx/7efbf091abec1ee27e87f0df74b5e76ed4ae0c8d108edf51d1f2f50ed882da0b",
+      "detail": "After -30% NAV shock ($0.70), redeemed 200 tTBILL -> repaid 140 USDC in 1 atomic tx; health_factor 1.41x -> 1.74x (LTV 57.1% -> 46.4%)"
+    }
+  }
+}
