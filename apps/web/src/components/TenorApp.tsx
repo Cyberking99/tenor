@@ -1,26 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   ArrowDownLeft,
   ArrowUpRight,
-  Check,
-  Copy,
+  ChevronDown,
   ExternalLink,
   Fingerprint,
-  Home,
-  Info,
+  Globe,
+  Layers,
   PiggyBank,
-  Plus,
   RefreshCw,
-  Shield,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import {
   DEFAULT_VIRTUAL_ACCOUNT_PRESETS,
   type VirtualAccount,
@@ -35,33 +32,39 @@ import {
 } from "@tenor/sdk";
 import type { TenorStatePayload } from "@/lib/types";
 import { connectOrCreatePasskeyWallet } from "@/lib/passkey";
+import { CliDrawer } from "./CliDrawer";
 import { GuardBadge } from "./GuardBadge";
+import { LtvGauge } from "./LtvGauge";
+import { OracleSimulator } from "./OracleSimulator";
+import { VirtualPass } from "./VirtualPass";
+import { YieldTicker } from "./YieldTicker";
 
 type TabId = "home" | "receive" | "save" | "spend" | "oracle";
 
-function CopyButton({ value, label }: { value: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
-  const onCopy = async () => {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
-  return (
-    <button
-      type="button"
-      onClick={onCopy}
-      className="inline-flex items-center gap-1 rounded-md border border-hairline bg-surface px-2 py-1 text-xs font-medium text-muted transition hover:border-ink/30 hover:text-ink"
-    >
-      {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
-      {label ?? (copied ? "Copied" : "Copy")}
-    </button>
-  );
-}
+const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof Layers }> = [
+  { id: "home", label: "Overview", icon: Layers },
+  { id: "receive", label: "Receive", icon: ArrowDownLeft },
+  { id: "save", label: "Save", icon: PiggyBank },
+  { id: "spend", label: "Credit", icon: ArrowUpRight },
+  { id: "oracle", label: "Oracle", icon: Activity },
+];
+
+const SCENARIO_LABELS: Record<string, string> = {
+  depositAndCollateralize: "Save & Collateralize (Blend v2)",
+  normalBorrowAndPay: "Borrow-to-Pay Merchant (30% LTV)",
+  staleWeekendReject70Ltv: "Stale Weekend Guard · 70% LTV Blocked",
+  staleWeekendAllow50Ltv: "Stale Weekend Guard · 50% LTV Passed",
+  divergencePauseRejectBorrow: "Feed Divergence (-5%) · Borrows Paused",
+  divergenceRepayStillOpen: "Paused State · Repay Kept Open",
+  navShockAtomicDeleverage: "NAV Shock (-30%) · 1-Tx Atomic Deleverage",
+};
 
 export function TenorApp() {
   const [tab, setTab] = useState<TabId>("home");
   const [accountInput, setAccountInput] = useState<string>("");
   const [activeAccount, setActiveAccount] = useState<string>("");
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
   const [data, setData] = useState<TenorStatePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -72,14 +75,15 @@ export function TenorApp() {
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
   const [passkeyContractId, setPasskeyContractId] = useState<string | null>(null);
 
-  // Receive (Bell W virtual accounts)
+  // Virtual deposit pockets (CAP-0084)
   const [customPockets, setCustomPockets] = useState<Array<{ id: bigint; label: string }>>([]);
-  const [newPocketLabel, setNewPocketLabel] = useState("");
   const [selectedPocketId, setSelectedPocketId] = useState<bigint>(1n);
 
-  // Save / Spend / Repay inputs
+  // Save / Credit / Repay interactive inputs + CLI drawers
   const [saveAmount, setSaveAmount] = useState("250");
+  const [saveDrawerOpen, setSaveDrawerOpen] = useState(false);
   const [borrowAmount, setBorrowAmount] = useState("150");
+  const [borrowDrawerOpen, setBorrowDrawerOpen] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [repayAmount, setRepayAmount] = useState("100");
   const [deleverageShares, setDeleverageShares] = useState("100");
@@ -121,11 +125,12 @@ export function TenorApp() {
       });
       setPasskeyContractId(res.contractId);
       setAccountInput(res.contractId);
+      setAccountMenuOpen(false);
       await fetchState(res.contractId, true);
       setPasskeyMsg(
         res.mode === "created"
-          ? `Passkey smart account created: ${shortenAddress(res.contractId)}`
-          : `Connected passkey smart account: ${shortenAddress(res.contractId)}`,
+          ? `Passkey vault created: ${shortenAddress(res.contractId)}`
+          : `Connected passkey vault: ${shortenAddress(res.contractId)}`,
       );
     } catch (e) {
       setPasskeyMsg(e instanceof Error ? e.message : String(e));
@@ -134,7 +139,6 @@ export function TenorApp() {
     }
   };
 
-  // Virtual accounts derived via Protocol 30 Bell CAP-0084 (W...)
   const virtualBaseContract = useMemo(() => {
     if (passkeyContractId?.startsWith("C")) return passkeyContractId;
     if (activeAccount.startsWith("C")) return activeAccount;
@@ -147,19 +151,12 @@ export function TenorApp() {
     return all.map((p) => createVirtualAccount(virtualBaseContract, p.id, p.label));
   }, [virtualBaseContract, customPockets]);
 
-  const selectedVirtual =
-    virtualAccounts.find((v) => v.id === selectedPocketId) ?? virtualAccounts[0] ?? null;
-
-  const addPocket = () => {
-    const trimmed = newPocketLabel.trim();
-    if (!trimmed) return;
+  const handleAddPocket = (label: string) => {
     const nextId = BigInt(DEFAULT_VIRTUAL_ACCOUNT_PRESETS.length + customPockets.length + 1);
-    setCustomPockets((prev) => [...prev, { id: nextId, label: trimmed }]);
+    setCustomPockets((prev) => [...prev, { id: nextId, label }]);
     setSelectedPocketId(nextId);
-    setNewPocketLabel("");
   };
 
-  // Derived numeric metrics
   const metrics = useMemo(() => {
     const colShares = BigInt(data?.position?.collateral_shares ?? "0");
     const debtUsdc = BigInt(data?.position?.debt_usdc ?? "0");
@@ -174,7 +171,6 @@ export function TenorApp() {
     const colUsd7 = (colShares * nav14) / 100_000_000_000_000n;
     const netEquity7 = colUsd7 > debtUsdc ? colUsd7 - debtUsdc : 0n;
 
-    // Post-borrow preview
     const borrowNum = Math.max(0, Number.parseFloat(borrowAmount) || 0);
     const borrow7 = BigInt(Math.round(borrowNum * 1e7));
     const postDebt7 = debtUsdc + borrow7;
@@ -183,10 +179,10 @@ export function TenorApp() {
     const borrowBlocked =
       data?.guardReport?.status === "Paused" || (borrow7 > 0n && postLtvBps > maxLtvBps);
 
-    // Save preview
     const saveNum = Math.max(0, Number.parseFloat(saveAmount) || 0);
     const save7 = BigInt(Math.round(saveNum * 1e7));
     const estShares7 = nav14 > 0n ? (save7 * 100_000_000_000_000n) / nav14 : 0n;
+    const estAnnualYieldUsd = saveNum * 0.045;
 
     return {
       colShares,
@@ -206,79 +202,54 @@ export function TenorApp() {
       borrowBlocked,
       save7,
       estShares7,
+      estAnnualYieldUsd,
     };
   }, [data, borrowAmount, saveAmount]);
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas">
-        <div className="flex items-center gap-3 rounded-xl border border-hairline bg-surface px-5 py-3 text-sm text-muted shadow-sm">
-          <RefreshCw className="h-4 w-4 animate-spin text-ink" />
-          Loading live Stellar Testnet &amp; Mainnet state...
-        </div>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas">
+        <motion.div
+          animate={{ scale: [0.96, 1.04, 0.96], opacity: [0.7, 1, 0.7] }}
+          transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+          className="flex h-12 w-12 items-center justify-center rounded-2xl bg-obsidian font-serif text-2xl text-white shadow-float"
+        >
+          T
+        </motion.div>
+        <p className="text-xs font-medium tracking-wide text-muted">
+          Syncing Stellar Protocol 30 Testnet &amp; Mainnet oracles...
+        </p>
       </div>
     );
   }
 
-  const navItems: Array<{ id: TabId; label: string; icon: typeof Home }> = [
-    { id: "home", label: "Home", icon: Home },
-    { id: "receive", label: "Receive (W-addr)", icon: ArrowDownLeft },
-    { id: "save", label: "Save & Earn", icon: PiggyBank },
-    { id: "spend", label: "Spend & Repay", icon: ArrowUpRight },
-    { id: "oracle", label: "Oracle & Guard", icon: Activity },
-  ];
-
   const c = data?.manifest.contracts;
 
   return (
-    <div className="min-h-screen bg-canvas text-ink">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-20 border-b border-hairline bg-surface/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-sm font-semibold text-white">
+    <div className="min-h-screen pb-20">
+      {/* Floating Glass Top Navigation */}
+      <header className="sticky top-0 z-30 border-b border-hairline/80 bg-canvas/80 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Brand */}
+          <button
+            type="button"
+            onClick={() => setTab("home")}
+            className="flex items-center gap-2.5 text-left group"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-obsidian font-serif text-xl text-white shadow-sm transition group-hover:scale-105">
               T
+            </span>
+            <div className="leading-none">
+              <span className="font-serif text-2xl tracking-tight text-ink">Tenor</span>
+              <span className="ml-2 hidden rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted sm:inline-block">
+                Protocol 30
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-semibold tracking-tight">Tenor</span>
-                <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted border border-hairline">
-                  Protocol 30 · Testnet
-                </span>
-              </div>
-              <p className="text-[11px] text-muted">Spend Treasury savings without selling</p>
-            </div>
-          </div>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <GuardBadge status={data?.guardReport?.status} />
-            <button
-              type="button"
-              disabled={passkeyBusy}
-              onClick={() => void handlePasskey("create")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-white transition hover:bg-ink/90 disabled:opacity-50"
-            >
-              <Fingerprint className="h-3.5 w-3.5" />
-              {passkeyBusy ? "Prompting..." : "Create Passkey Vault"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void fetchState(activeAccount, true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-surface px-2.5 py-1.5 text-xs font-medium text-muted hover:text-ink"
-              title="Refresh live RPC state"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* Sidebar */}
-        <aside className="space-y-4 lg:col-span-3">
-          <nav className="flex gap-1 overflow-x-auto rounded-xl border border-hairline bg-surface p-1.5 lg:flex-col">
-            {navItems.map((item) => {
+          {/* Center Floating Pill Nav (Desktop) */}
+          <nav className="hidden items-center gap-1 rounded-full border border-hairline bg-surface/90 p-1 shadow-card md:flex">
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               return (
@@ -286,404 +257,563 @@ export function TenorApp() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    active
-                      ? "bg-ink text-white"
-                      : "text-muted hover:bg-canvas hover:text-ink"
+                  className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                    active ? "text-white" : "text-muted hover:text-ink"
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
+                  {active && (
+                    <motion.span
+                      layoutId="navPill"
+                      className="absolute inset-0 rounded-full bg-obsidian shadow-sm"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" />
+                  <span className="relative z-10">{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Active Account Inspector */}
-          <div className="rounded-xl border border-hairline bg-surface p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Active Account
-              </span>
-              <Wallet className="h-3.5 w-3.5 text-muted" />
+          {/* Right Controls: Account Popover + Refresh */}
+          <div className="relative flex items-center gap-2">
+            <div className="hidden sm:block">
+              <GuardBadge status={data?.guardReport?.status} />
             </div>
-            <div className="font-mono text-xs break-all text-ink">
-              {shortenAddress(activeAccount, 8, 6)}
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (accountInput.trim()) void fetchState(accountInput.trim(), true);
-              }}
-              className="flex gap-1.5"
+
+            <button
+              type="button"
+              onClick={() => setAccountMenuOpen((o) => !o)}
+              className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-card transition hover:border-ink/30"
             >
-              <input
-                value={accountInput}
-                onChange={(e) => setAccountInput(e.target.value)}
-                placeholder="G... or C... address"
-                className="w-full rounded-md border border-hairline bg-canvas px-2 py-1 text-xs font-mono focus:border-ink focus:outline-none"
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="font-mono">{shortenAddress(activeAccount, 4, 4)}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-muted transition ${accountMenuOpen ? "rotate-180" : ""}`}
               />
-              <button
-                type="submit"
-                className="rounded-md border border-hairline bg-surface px-2.5 py-1 text-xs font-medium hover:bg-canvas"
-              >
-                Load
-              </button>
-            </form>
-            {data && activeAccount !== data.manifest.accounts.user && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAccountInput(data.manifest.accounts.user);
-                  void fetchState(data.manifest.accounts.user, true);
-                }}
-                className="text-xs text-muted underline hover:text-ink"
-              >
-                Switch back to live demo user
-              </button>
-            )}
-            <div className="border-t border-hairline pt-2.5 text-[11px] text-muted space-y-1">
-              <div className="flex justify-between">
-                <span>Wallet USDC</span>
-                <span className="font-mono tabular-nums text-ink">
-                  {formatUnits(metrics.walletUsdc, 7)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>Allowlist Status</span>
-                <span
-                  className={
-                    data?.isAllowedHolder ? "font-medium text-emerald-700" : "font-medium text-amber-700"
-                  }
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void fetchState(activeAccount, true)}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-surface text-muted shadow-card transition hover:border-ink/30 hover:text-ink"
+              title="Refresh live RPC state"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            </button>
+
+            {/* Account & Passkey Popover */}
+            <AnimatePresence>
+              {accountMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.16 }}
+                  className="absolute right-0 top-12 z-40 w-80 rounded-2xl border border-hairline bg-surface p-4 shadow-float space-y-3.5"
                 >
-                  {data?.isAllowedHolder ? "Approved" : "Not Listed"}
-                </span>
-              </div>
-            </div>
-            {passkeyMsg && (
-              <p className="rounded-md border border-hairline bg-canvas p-2 text-[11px] text-muted">
-                {passkeyMsg}
-              </p>
-            )}
-          </div>
-        </aside>
-
-        {/* Main Content */}
-        <main className="space-y-5 lg:col-span-9">
-          {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-              {error}
-            </div>
-          )}
-
-          {/* TAB 1: HOME */}
-          {tab === "home" && (
-            <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-hairline bg-surface p-5">
-                  <p className="text-xs font-medium text-muted">RWA Savings (Blend Collateral)</p>
-                  <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
-                    {formatUsdFromToken(metrics.colUsd7, 7)}
-                  </p>
-                  <p className="mt-1 text-xs text-emerald-700 tabular-nums">
-                    {formatUnits(metrics.colShares, 7)} tTBILL · 4.50% APY
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-hairline bg-surface p-5">
-                  <p className="text-xs font-medium text-muted">Available Credit Line</p>
-                  <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
-                    {formatUsdFromToken(metrics.maxAddBorrow, 7)}
-                  </p>
-                  <p className="mt-1 text-xs text-muted tabular-nums">
-                    Guard limit: {formatBpsPercent(metrics.maxLtvBps, 0)} LTV
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-hairline bg-surface p-5">
-                  <p className="text-xs font-medium text-muted">Current Debt · Health</p>
-                  <div className="mt-2 flex items-baseline justify-between">
-                    <p className="text-2xl font-semibold tabular-nums tracking-tight">
-                      {formatUsdFromToken(metrics.debtUsdc, 7)}
-                    </p>
-                    <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-sm font-semibold tabular-nums text-emerald-800 border border-emerald-200">
-                      {formatHealthFactor(metrics.hfBps)}
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Vault Identity
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        data?.isAllowedHolder
+                          ? "bg-sage-50 text-sage-700"
+                          : "bg-amber-50 text-amber-800"
+                      }`}
+                    >
+                      {data?.isAllowedHolder ? "Allowlisted" : "Not Listed"}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-muted tabular-nums">
-                    Net equity: {formatUsdFromToken(metrics.netEquity7, 7)}
-                  </p>
-                </div>
-              </div>
 
-              {/* LTV & Oracle Guard Bar */}
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold">Credit Line Utilization</h2>
-                    <p className="text-xs text-muted">
-                      Enforced on-chain by <span className="font-mono">credit-router</span> &amp;{" "}
-                      <span className="font-mono">nav-oracle</span> (Blend pool liquidation at 85% c_factor)
-                    </p>
+                  <div className="rounded-xl border border-hairline bg-canvas p-2.5 font-mono text-[11px] break-all text-ink">
+                    {activeAccount}
                   </div>
-                  <div className="text-right font-mono text-sm font-semibold tabular-nums">
-                    {formatBpsPercent(metrics.ltvBps)} / {formatBpsPercent(metrics.maxLtvBps, 0)}
-                  </div>
-                </div>
-                <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-canvas border border-hairline">
-                  <div
-                    className={`h-full transition-all ${
-                      metrics.ltvBps >= metrics.maxLtvBps
-                        ? "bg-red-600"
-                        : metrics.ltvBps >= 5500
-                          ? "bg-amber-500"
-                          : "bg-ink"
-                    }`}
-                    style={{ width: `${Math.min(100, metrics.ltvBps / 100)}%` }}
-                  />
-                  {/* Guard cap marker */}
-                  <div
-                    className="absolute top-0 h-full w-0.5 bg-emerald-700"
-                    style={{ left: `${Math.min(100, metrics.maxLtvBps / 100)}%` }}
-                    title={`Active guard max LTV: ${formatBpsPercent(metrics.maxLtvBps, 0)}`}
-                  />
-                </div>
-                <div className="flex flex-wrap justify-between text-[11px] text-muted">
-                  <span>0%</span>
-                  <span>Stale cap: 60%</span>
-                  <span>Normal cap: 80%</span>
-                  <span>Blend c_factor: 85%</span>
-                </div>
-              </div>
 
-              {/* Regulated Asset Compliance & Auto-Protect */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-hairline bg-surface p-5 space-y-2.5">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlert className="h-4 w-4 text-amber-700" />
-                    <h3 className="text-sm font-semibold">Regulated Asset Disclosures</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={passkeyBusy}
+                      onClick={() => void handlePasskey("create")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-obsidian px-3 py-2 text-xs font-semibold text-white transition hover:bg-obsidian/90 disabled:opacity-50"
+                    >
+                      <Fingerprint className="h-3.5 w-3.5" />
+                      {passkeyBusy ? "Prompt..." : "New Passkey"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={passkeyBusy}
+                      onClick={() => void handlePasskey("connect")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-hairline bg-surface px-3 py-2 text-xs font-semibold text-ink transition hover:bg-canvas disabled:opacity-50"
+                    >
+                      <Wallet className="h-3.5 w-3.5" />
+                      Connect
+                    </button>
                   </div>
-                  <p className="text-xs text-muted">
-                    Issuer: {data?.compliance?.issuer_name ?? "Tenor Mock Treasury Issuer"}
-                  </p>
-                  <div className="flex flex-wrap gap-2 pt-1 text-xs">
-                    <span className="rounded-md border border-hairline bg-canvas px-2 py-1 font-medium">
-                      Allowlist: {data?.compliance?.allowlist_enabled ? "Required" : "Open"}
-                    </span>
-                    <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 font-medium text-amber-800">
-                      Clawback: {data?.compliance?.clawback_enabled ? "Enabled" : "Disabled"}
-                    </span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted">
-                    Testnet <span className="font-mono">tTBILL</span> mirrors real regulated Stellar RWAs
-                    (SAFO, BENJI, YLDS). If an issuer executes clawback on pool-held collateral,
-                    bad debt is absorbed by the Blend backstop.
-                  </p>
-                </div>
 
-                <div className="rounded-xl border border-hairline bg-surface p-5 space-y-2.5">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-emerald-700" />
-                    <h3 className="text-sm font-semibold">Delegated Auto-Protect (P27)</h3>
-                  </div>
-                  <p className="text-xs text-muted">
-                    Backed by OpenZeppelin v0.8 <span className="font-mono">protect-policy</span>.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                    <div className="rounded-md border border-hairline bg-canvas p-2">
-                      <span className="block text-[10px] text-muted">Trigger Health</span>
-                      <span className="font-mono font-semibold">1.15x</span>
-                    </div>
-                    <div className="rounded-md border border-hairline bg-canvas p-2">
-                      <span className="block text-[10px] text-muted">Rolling Daily Cap</span>
-                      <span className="font-mono font-semibold">25% / 17,280 ledgers</span>
-                    </div>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted">
-                    Keeper can only invoke <span className="font-mono">atomic_deleverage</span>{" "}
-                    when on-chain health drops below trigger. Funds strictly repay your own debt.
-                  </p>
-                </div>
-              </div>
-
-              {/* Verified Live Testnet Activity */}
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">Verified Testnet Transactions</h2>
-                  <span className="text-xs text-muted">Live on Stellar Expert</span>
-                </div>
-                <div className="divide-y divide-hairline">
-                  {Object.entries(data?.scenarios ?? {}).map(([key, entry]) => (
-                    <div key={key} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-ink">{key}</span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                              entry.status.includes("REJECTED")
-                                ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                : "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                            }`}
-                          >
-                            {entry.status}
-                          </span>
-                        </div>
-                        <p className="text-muted">{entry.detail}</p>
-                      </div>
-                      {entry.txHash && entry.url && (
-                        <a
-                          href={entry.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-xs text-ink underline hover:text-muted"
-                        >
-                          {entry.txHash.slice(0, 8)}...
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* TAB 2: RECEIVE (BELL W VIRTUAL ACCOUNTS) */}
-          {tab === "receive" && (
-            <div className="space-y-5">
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base font-semibold">Virtual Deposit Addresses</h2>
-                      <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200">
-                        Protocol 30 Bell · CAP-0084
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-muted">
-                      One Soroban smart account generates unlimited labelled{" "}
-                      <span className="font-mono">W...</span> muxed contract addresses. Incoming
-                      SAC USDC transfers land in your unified balance and attribute by 64-bit ID.
-                    </p>
-                  </div>
-                </div>
-
-                {!activeAccount.startsWith("C") && !passkeyContractId && (
-                  <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas p-3 text-xs text-muted">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
-                    <span>
-                      You are currently inspecting a classic <span className="font-mono">G...</span>{" "}
-                      account. Click <strong>Create Passkey Vault</strong> above to generate{" "}
-                      <span className="font-mono">W...</span> addresses for your own{" "}
-                      <span className="font-mono">C...</span> smart account. Previewing real{" "}
-                      <span className="font-mono">W...</span> encoding below for{" "}
-                      <span className="font-mono">{shortenAddress(virtualBaseContract)}</span>.
-                    </span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-                  <div className="space-y-2 md:col-span-7">
-                    {virtualAccounts.map((va) => {
-                      const selected = selectedVirtual?.id === va.id;
-                      return (
-                        <div
-                          key={va.id.toString()}
-                          onClick={() => setSelectedPocketId(va.id)}
-                          className={`cursor-pointer rounded-lg border p-3 transition ${
-                            selected
-                              ? "border-ink bg-canvas"
-                              : "border-hairline bg-surface hover:border-ink/40"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div>
-                              <span className="text-sm font-medium">{va.label}</span>
-                              <span className="ml-2 font-mono text-[11px] text-muted">
-                                ID #{va.id.toString()}
-                              </span>
-                            </div>
-                            <CopyButton value={va.address} />
-                          </div>
-                          <p className="mt-1.5 break-all font-mono text-[11px] text-muted">
-                            {va.address}
-                          </p>
-                        </div>
-                      );
-                    })}
-
-                    <div className="flex gap-2 pt-2">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (accountInput.trim()) {
+                        void fetchState(accountInput.trim(), true);
+                        setAccountMenuOpen(false);
+                      }
+                    }}
+                    className="space-y-1.5 border-t border-hairline pt-3"
+                  >
+                    <label className="text-[11px] font-medium text-muted">
+                      Inspect any Testnet G... or C... address
+                    </label>
+                    <div className="flex gap-1.5">
                       <input
-                        value={newPocketLabel}
-                        onChange={(e) => setNewPocketLabel(e.target.value)}
-                        placeholder="New pocket label (e.g. Invoice #42)"
-                        className="w-full rounded-lg border border-hairline bg-canvas px-3 py-2 text-xs focus:border-ink focus:outline-none"
+                        value={accountInput}
+                        onChange={(e) => setAccountInput(e.target.value)}
+                        placeholder="G... or C..."
+                        className="w-full rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-xs focus:border-ink focus:bg-surface focus:outline-none"
                       />
                       <button
-                        type="button"
-                        onClick={addPocket}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-ink px-3 py-2 text-xs font-medium text-white hover:bg-ink/90"
+                        type="submit"
+                        className="rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-white"
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add
+                        Go
                       </button>
+                    </div>
+                  </form>
+
+                  {data && activeAccount !== data.manifest.accounts.user && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountInput(data.manifest.accounts.user);
+                        void fetchState(data.manifest.accounts.user, true);
+                        setAccountMenuOpen(false);
+                      }}
+                      className="w-full text-center text-xs font-medium text-muted underline hover:text-ink"
+                    >
+                      Reset to live funded demo user
+                    </button>
+                  )}
+
+                  {passkeyMsg && (
+                    <p className="rounded-lg border border-hairline bg-canvas p-2 text-[11px] text-muted">
+                      {passkeyMsg}
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Mobile Pill Nav */}
+        <div className="flex gap-1 overflow-x-auto px-4 pb-2.5 md:hidden">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-obsidian text-white"
+                    : "border border-hairline bg-surface text-muted"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* Main Centered Container */}
+      <main className="mx-auto max-w-5xl px-4 pt-7 sm:px-6">
+        {error && (
+          <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        <AnimatePresence mode="wait">
+          {/* ============================================================== */}
+          {/* TAB 1: OVERVIEW                                                */}
+          {/* ============================================================== */}
+          {tab === "home" && (
+            <motion.div
+              key="home"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="space-y-6"
+            >
+              {/* Signature Obsidian Treasury Vault Hero */}
+              <section className="obsidian-vault vault-grid relative overflow-hidden rounded-[28px] p-6 text-white shadow-obsidian sm:p-8">
+                <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-12">
+                  <div className="space-y-5 md:col-span-7">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+                        <Sparkles className="h-3 w-3" /> 4.50% APY · U.S. T-Bill Collateral
+                      </span>
+                      <GuardBadge status={data?.guardReport?.status} dark />
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-[0.18em] text-white/50">
+                        Treasury Savings Balance
+                      </p>
+                      <div className="mt-1.5">
+                        <YieldTicker baseUsd7={metrics.colUsd7} aprBps={450} />
+                      </div>
+                      <p className="mt-2 font-mono text-xs text-white/60 tabular-nums">
+                        {formatUnits(metrics.colShares, 7)} tTBILL · NAV{" "}
+                        {formatNavPrice(metrics.nav14)} · Blend v2 Pool
+                      </p>
+                    </div>
+
+                    {/* Quick Action Pills */}
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        type="button"
+                        onClick={() => setTab("spend")}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-obsidian shadow-sm transition hover:bg-white/90"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        Borrow-to-Pay
+                      </motion.button>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        type="button"
+                        onClick={() => setTab("save")}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/15"
+                      >
+                        <PiggyBank className="h-3.5 w-3.5" />
+                        Save USDC
+                      </motion.button>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        type="button"
+                        onClick={() => setTab("receive")}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-medium text-white/85 transition hover:bg-white/15"
+                      >
+                        <ArrowDownLeft className="h-3.5 w-3.5" />
+                        Virtual W-Pass
+                      </motion.button>
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-center justify-center rounded-xl border border-hairline bg-canvas p-5 text-center md:col-span-5">
-                    {selectedVirtual ? (
-                      <>
-                        <div className="rounded-xl border border-hairline bg-white p-3">
-                          <QRCodeSVG value={selectedVirtual.address} size={172} />
-                        </div>
-                        <p className="mt-3 text-sm font-semibold">{selectedVirtual.label}</p>
-                        <p className="mt-1 break-all font-mono text-[10px] text-muted">
-                          {selectedVirtual.address}
-                        </p>
-                        <p className="mt-2 text-[11px] text-muted">
-                          Routes to base{" "}
-                          <span className="font-mono">
-                            {shortenAddress(selectedVirtual.baseContractId)}
-                          </span>
-                        </p>
-                      </>
-                    ) : null}
+                  {/* Right: Animated Semicircular LTV & Health Gauge */}
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-sm md:col-span-5">
+                    <LtvGauge
+                      ltvBps={metrics.ltvBps}
+                      maxLtvBps={metrics.maxLtvBps}
+                      healthFactorBps={metrics.hfBps}
+                      dark
+                      size={225}
+                    />
+                    <div className="mt-4 grid w-full grid-cols-2 gap-2 border-t border-white/10 pt-3 text-center">
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wider text-white/45">
+                          Debt
+                        </span>
+                        <span className="font-mono text-sm font-semibold tabular-nums text-white">
+                          {formatUsdFromToken(metrics.debtUsdc, 7)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wider text-white/45">
+                          Credit Left
+                        </span>
+                        <span className="font-mono text-sm font-semibold tabular-nums text-emerald-300">
+                          {formatUsdFromToken(metrics.maxAddBorrow, 7)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
+              </section>
 
-          {/* TAB 3: SAVE & EARN */}
-          {tab === "save" && c && (
-            <div className="rounded-xl border border-hairline bg-surface p-5 space-y-4">
-              <div>
-                <h2 className="text-base font-semibold">Save &amp; Earn Treasury Yield</h2>
-                <p className="mt-1 text-xs text-muted">
-                  1-tx atomic <span className="font-mono">deposit_and_collateralize</span>: converts
-                  USDC into <span className="font-mono">tTBILL</span> at the live{" "}
-                  <span className="font-mono">nav-oracle</span> price and supplies it as collateral
-                  into Blend v2.
-                </p>
+              {/* Compact Secondary Balance Sheet Strip */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                {[
+                  {
+                    label: "Net Equity",
+                    value: formatUsdFromToken(metrics.netEquity7, 7),
+                    sub: "Collateral minus Blend debt",
+                  },
+                  {
+                    label: "Wallet USDC",
+                    value: `${formatUnits(metrics.walletUsdc, 7)} USDC`,
+                    sub: `Live Reflector price ${formatNavPrice(metrics.usdc14, 14, 4)}`,
+                  },
+                  {
+                    label: "Active Guard Limit",
+                    value: `${formatBpsPercent(metrics.maxLtvBps, 0)} LTV`,
+                    sub: "80% Normal · 60% Stale · 85% Blend",
+                  },
+                ].map((stat, idx) => (
+                  <motion.div
+                    key={stat.label}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.05 * idx, duration: 0.22 }}
+                    className="rounded-2xl border border-hairline bg-surface p-5 shadow-card"
+                  >
+                    <p className="text-xs font-medium text-muted">{stat.label}</p>
+                    <p className="mt-1.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-ink">
+                      {stat.value}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted">{stat.sub}</p>
+                  </motion.div>
+                ))}
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <label className="text-xs font-medium text-muted">Deposit Amount (USDC)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
-                    value={saveAmount}
-                    onChange={(e) => setSaveAmount(e.target.value)}
-                    className="w-full rounded-lg border border-hairline bg-canvas px-3 py-2.5 font-mono text-lg font-semibold tabular-nums focus:border-ink focus:outline-none"
-                  />
-                  <p className="text-xs text-muted tabular-nums">
-                    Available wallet balance: {formatUnits(metrics.walletUsdc, 7)} USDC
+              {/* Risk Architecture Row: Compliance + Delegated Auto-Protect */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-hairline bg-surface p-5 shadow-card space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-700 border border-amber-200/80">
+                        <ShieldAlert className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <h3 className="text-sm font-semibold">Regulated Asset Guardrails</h3>
+                        <p className="text-[11px] text-muted">
+                          {data?.compliance?.issuer_name ?? "Tenor Mock Treasury Issuer"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <span className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 font-medium">
+                      Allowlist: {data?.compliance?.allowlist_enabled ? "Enforced" : "Open"}
+                    </span>
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
+                      Clawback: {data?.compliance?.clawback_enabled ? "Enabled" : "Off"}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted">
+                    Mirrors institutional Stellar RWAs (<span className="font-mono">SAFO</span>,{" "}
+                    <span className="font-mono">BENJI</span>, <span className="font-mono">YLDS</span>
+                    ). Deposits verify holder allowlist pre-flight; issuer clawback risk is disclosed
+                    and backstopped by Blend.
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-hairline bg-canvas p-4 space-y-2 text-xs">
+                <div className="rounded-2xl border border-hairline bg-surface p-5 shadow-card space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sage-50 text-sage-700 border border-emerald-200/80">
+                        <ShieldCheck className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <h3 className="text-sm font-semibold">Delegated Auto-Protect (P27)</h3>
+                        <p className="text-[11px] text-muted">
+                          OpenZeppelin v0.8 <span className="font-mono">protect-policy</span>
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab("spend")}
+                      className="text-xs font-medium text-ink underline hover:text-muted"
+                    >
+                      Configure
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl border border-hairline bg-canvas px-3 py-2">
+                      <span className="block text-[10px] uppercase tracking-wider text-muted">
+                        Health Trigger
+                      </span>
+                      <span className="font-mono text-sm font-semibold">1.15x</span>
+                    </div>
+                    <div className="rounded-xl border border-hairline bg-canvas px-3 py-2">
+                      <span className="block text-[10px] uppercase tracking-wider text-muted">
+                        Rolling Cap
+                      </span>
+                      <span className="font-mono text-sm font-semibold">25% / day</span>
+                    </div>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted">
+                    Keeper can only call <span className="font-mono">atomic_deleverage</span> when
+                    on-chain health falls below 1.15x—preventing Blend liquidation automatically.
+                  </p>
+                </div>
+              </div>
+
+              {/* Verified Live Testnet Proof Timeline */}
+              <div className="rounded-2xl border border-hairline bg-surface p-6 shadow-card space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif text-2xl tracking-tight">
+                      On-Chain Proof of Execution
+                    </h2>
+                    <p className="text-xs text-muted">
+                      Every core flow verified on Protocol 30 Testnet against our live Blend v2 pool
+                    </p>
+                  </div>
+                  <a
+                    href={
+                      data?.manifest.contracts.blendPool
+                        ? `https://stellar.expert/explorer/testnet/contract/${data.manifest.contracts.blendPool}`
+                        : "#"
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-hairline bg-canvas px-3 py-1 text-xs font-medium text-ink transition hover:border-ink/40"
+                  >
+                    Inspect Blend Pool
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+
+                <div className="divide-y divide-hairline">
+                  {Object.entries(data?.scenarios ?? {}).map(([key, entry]) => {
+                    const isReject = entry.status.includes("REJECTED");
+                    return (
+                      <div
+                        key={key}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                      >
+                        <div className="flex items-start gap-3">
+                          <span
+                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                              isReject ? "bg-amber-500" : "bg-emerald-500"
+                            }`}
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-ink">
+                                {SCENARIO_LABELS[key] ?? key}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  isReject
+                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                    : "bg-sage-50 text-sage-700 border border-emerald-200"
+                                }`}
+                              >
+                                {isReject ? "Blocked On-Chain" : "Confirmed"}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-muted">{entry.detail}</p>
+                          </div>
+                        </div>
+                        {entry.txHash && entry.url && (
+                          <a
+                            href={entry.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink transition hover:border-ink/40"
+                          >
+                            {entry.txHash.slice(0, 8)}...
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 2: RECEIVE (PROTOCOL 30 BELL W VIRTUAL PASS)               */}
+          {/* ============================================================== */}
+          {tab === "receive" && (
+            <motion.div
+              key="receive"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+            >
+              <VirtualPass
+                accounts={virtualAccounts}
+                selectedId={selectedPocketId}
+                onSelect={setSelectedPocketId}
+                onAddPocket={handleAddPocket}
+                isClassicPreview={!activeAccount.startsWith("C") && !passkeyContractId}
+              />
+            </motion.div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 3: SAVE & EARN                                             */}
+          {/* ============================================================== */}
+          {tab === "save" && c && (
+            <motion.div
+              key="save"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="mx-auto max-w-2xl"
+            >
+              <div className="rounded-3xl border border-hairline bg-surface p-6 shadow-card sm:p-8 space-y-6">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-sage-50 px-2.5 py-0.5 text-[11px] font-semibold text-sage-700">
+                    4.50% Stated APY · 1-Tx Atomic Deposit
+                  </span>
+                  <h2 className="mt-2 font-serif text-3xl tracking-tight">
+                    Deposit into Treasury Savings
+                  </h2>
+                  <p className="mt-1 text-xs text-muted">
+                    Converts USDC into <span className="font-mono text-ink">tTBILL</span> at the
+                    live <span className="font-mono text-ink">nav-oracle</span> price and supplies it
+                    directly into Blend v2 as collateral.
+                  </p>
+                </div>
+
+                {/* Big Fintech Amount Input */}
+                <div className="rounded-2xl border border-hairline bg-canvas p-5 space-y-3">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>Amount to save</span>
+                    <span className="font-mono tabular-nums">
+                      Balance: {formatUnits(metrics.walletUsdc, 7)} USDC
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-serif text-4xl text-muted">$</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      value={saveAmount}
+                      onChange={(e) => setSaveAmount(e.target.value)}
+                      className="w-full bg-transparent font-mono text-4xl font-semibold tracking-tight tabular-nums text-ink focus:outline-none"
+                    />
+                    <span className="rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-semibold">
+                      USDC
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {["100", "250", "500", "1000"].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setSaveAmount(preset)}
+                        className={`rounded-full border px-3 py-1 font-mono text-xs transition ${
+                          saveAmount === preset
+                            ? "border-ink bg-ink text-white"
+                            : "border-hairline bg-surface text-muted hover:border-ink/40 hover:text-ink"
+                        }`}
+                      >
+                        ${preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quote Breakdown */}
+                <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-2.5 text-xs">
                   <div className="flex justify-between">
                     <span className="text-muted">Live Accrued NAV</span>
                     <span className="font-mono font-medium tabular-nums">
@@ -691,149 +821,200 @@ export function TenorApp() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted">Estimated Shares Minted</span>
+                    <span className="text-muted">Estimated Shares Supplied</span>
                     <span className="font-mono font-semibold tabular-nums">
                       {formatUnits(metrics.estShares7, 7)} tTBILL
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted">Stated Yield</span>
-                    <span className="font-medium text-emerald-700">4.50% APY</span>
+                    <span className="text-muted">Projected Annual Yield (4.50%)</span>
+                    <span className="font-mono font-semibold text-sage-700 tabular-nums">
+                      +${metrics.estAnnualYieldUsd.toFixed(2)} / yr
+                    </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted">Allowlist Gate</span>
+                  <div className="flex justify-between border-t border-hairline pt-2.5">
+                    <span className="text-muted">Regulated Holder Allowlist</span>
                     <span
                       className={
-                        data?.isAllowedHolder ? "font-medium text-emerald-700" : "font-medium text-red-700"
+                        data?.isAllowedHolder
+                          ? "font-semibold text-sage-700"
+                          : "font-semibold text-red-700"
                       }
                     >
-                      {data?.isAllowedHolder ? "Pass" : "Blocked (not allowlisted)"}
+                      {data?.isAllowedHolder ? "Approved" : "Blocked (Not Allowlisted)"}
                     </span>
                   </div>
                 </div>
-              </div>
 
-              <div className="rounded-lg border border-hairline bg-canvas p-3 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Execute on Testnet (Stellar CLI)
-                  </span>
-                  <CopyButton
-                    value={`stellar contract invoke --network testnet --source-account tenor-user --send=yes --id ${c.creditRouter} -- deposit_and_collateralize --user ${activeAccount} --usdc_amount ${metrics.save7.toString()}`}
-                  />
-                </div>
-                <pre className="overflow-x-auto font-mono text-[11px] text-ink">
-                  {`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- deposit_and_collateralize --user ${activeAccount} --usdc_amount ${metrics.save7.toString()}`}
-                </pre>
+                <motion.button
+                  whileTap={{ scale: 0.985 }}
+                  type="button"
+                  onClick={() => setSaveDrawerOpen((v) => !v)}
+                  className="w-full rounded-2xl bg-obsidian py-3.5 text-sm font-semibold text-white shadow-float transition hover:bg-obsidian/90"
+                >
+                  Deposit ${saveAmount || "0"} &amp; Earn 4.50% APY
+                </motion.button>
+
+                <CliDrawer
+                  title="Testnet Execution Command (Stellar CLI)"
+                  open={saveDrawerOpen}
+                  onToggle={() => setSaveDrawerOpen((v) => !v)}
+                  command={`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- deposit_and_collateralize --user ${activeAccount} --usdc_amount ${metrics.save7.toString()}`}
+                />
               </div>
-            </div>
+            </motion.div>
           )}
 
-          {/* TAB 4: SPEND & REPAY */}
+          {/* ============================================================== */}
+          {/* TAB 4: CREDIT (BORROW-TO-PAY, REPAY, AUTO-PROTECT)             */}
+          {/* ============================================================== */}
           {tab === "spend" && c && (
-            <div className="space-y-5">
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+            <motion.div
+              key="spend"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="space-y-6"
+            >
+              {/* Borrow-to-Pay Interactive Studio */}
+              <div className="rounded-3xl border border-hairline bg-surface p-6 shadow-card sm:p-7 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold">Borrow-to-Pay (Never Sell Collateral)</h2>
+                    <h2 className="font-serif text-3xl tracking-tight">
+                      Borrow-to-Pay Without Selling
+                    </h2>
                     <p className="mt-1 text-xs text-muted">
-                      Borrows USDC from Blend v2 directly to the recipient (
-                      <span className="font-mono">from: you → to: recipient</span>) in 1 atomic tx,
-                      gated by <span className="font-mono">nav-oracle</span>.
+                      Draws USDC from Blend v2 straight to your recipient (
+                      <span className="font-mono text-ink">from: vault → to: payee</span>) while
+                      your T-bill savings keep compounding.
                     </p>
                   </div>
                   <GuardBadge status={data?.guardReport?.status} />
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-3">
+                <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
+                  <div className="space-y-4 md:col-span-7">
                     <div>
-                      <label className="text-xs font-medium text-muted">Recipient (G... / C... / W...)</label>
+                      <label className="text-xs font-medium text-muted">
+                        Recipient (Stellar G..., C..., or Bell W...)
+                      </label>
                       <input
                         value={recipient}
                         onChange={(e) => setRecipient(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-hairline bg-canvas px-3 py-2 font-mono text-xs focus:border-ink focus:outline-none"
+                        className="mt-1.5 w-full rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 font-mono text-xs focus:border-ink focus:bg-surface focus:outline-none"
                       />
                     </div>
-                    <div>
-                      <label className="text-xs font-medium text-muted">Amount (USDC)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="10"
-                        value={borrowAmount}
-                        onChange={(e) => setBorrowAmount(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-hairline bg-canvas px-3 py-2 font-mono text-lg font-semibold tabular-nums focus:border-ink focus:outline-none"
-                      />
-                    </div>
-                  </div>
 
-                  <div
-                    className={`rounded-xl border p-4 space-y-2 text-xs ${
-                      metrics.borrowBlocked
-                        ? "border-red-200 bg-red-50"
-                        : "border-hairline bg-canvas"
-                    }`}
-                  >
-                    <div className="flex justify-between">
-                      <span className="text-muted">Post-Borrow Debt</span>
-                      <span className="font-mono font-medium tabular-nums">
-                        {formatUsdFromToken(metrics.postDebt7, 7)}
-                      </span>
+                    <div className="rounded-2xl border border-hairline bg-canvas p-4 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs text-muted">
+                        <span>Payment Amount</span>
+                        <span className="font-mono tabular-nums">
+                          Max safe: {formatUsdFromToken(metrics.maxAddBorrow, 7)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-serif text-3xl text-muted">$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="10"
+                          value={borrowAmount}
+                          onChange={(e) => setBorrowAmount(e.target.value)}
+                          className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-ink focus:outline-none"
+                        />
+                        <span className="text-xs font-semibold text-muted">USDC</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "$50", val: "50" },
+                          { label: "$150", val: "150" },
+                          { label: "$300", val: "300" },
+                          {
+                            label: "Max Safe",
+                            val: (Number(metrics.maxAddBorrow) / 1e7).toFixed(0),
+                          },
+                        ].map((chip) => (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            onClick={() => setBorrowAmount(chip.val)}
+                            className="rounded-full border border-hairline bg-surface px-2.5 py-1 text-[11px] font-medium text-muted transition hover:border-ink/40 hover:text-ink"
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted">Projected LTV</span>
-                      <span
-                        className={`font-mono font-semibold tabular-nums ${
-                          metrics.borrowBlocked ? "text-red-700" : "text-ink"
-                        }`}
-                      >
-                        {formatBpsPercent(metrics.postLtvBps)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted">Active Guard Max LTV</span>
-                      <span className="font-mono font-medium tabular-nums">
-                        {formatBpsPercent(metrics.maxLtvBps, 0)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted">Max Additional Borrow</span>
-                      <span className="font-mono font-medium tabular-nums">
-                        {formatUsdFromToken(metrics.maxAddBorrow, 7)}
-                      </span>
-                    </div>
+
                     {metrics.borrowBlocked && (
-                      <p className="pt-1 font-medium text-red-700">
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                      >
                         {data?.guardReport?.status === "Paused"
-                          ? "Blocked: nav-oracle guard is Paused (Error #3)."
-                          : "Blocked: exceeds active guarded LTV cap (Error #4)."}
-                      </p>
+                          ? "On-chain guard Paused: new borrows revert with RouterError::BorrowsPaused (#3)."
+                          : `Exceeds active ${formatBpsPercent(metrics.maxLtvBps, 0)} guarded LTV cap: reverts with RouterError::ExceedsGuardedLtv (#4).`}
+                      </motion.div>
                     )}
+
+                    <motion.button
+                      whileTap={{ scale: 0.985 }}
+                      type="button"
+                      disabled={metrics.borrowBlocked}
+                      onClick={() => setBorrowDrawerOpen((v) => !v)}
+                      className="w-full rounded-2xl bg-obsidian py-3 text-sm font-semibold text-white shadow-float transition hover:bg-obsidian/90 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {metrics.borrowBlocked
+                        ? "Blocked by NAV Oracle Guard"
+                        : `Pay $${borrowAmount || "0"} USDC from Credit Line`}
+                    </motion.button>
+                  </div>
+
+                  {/* Live Animated Projected LTV Gauge */}
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-hairline bg-canvas/70 p-5 md:col-span-5">
+                    <LtvGauge
+                      ltvBps={metrics.ltvBps}
+                      previewLtvBps={metrics.postLtvBps}
+                      maxLtvBps={metrics.maxLtvBps}
+                      healthFactorBps={metrics.hfBps}
+                      size={220}
+                    />
+                    <div className="mt-4 w-full space-y-1.5 border-t border-hairline pt-3 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-muted">Post-Payment Debt</span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {formatUsdFromToken(metrics.postDebt7, 7)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted">Collateral Untouched</span>
+                        <span className="font-mono font-medium text-sage-700 tabular-nums">
+                          {formatUnits(metrics.colShares, 7)} tTBILL
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-hairline bg-canvas p-3 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Execute Borrow-to-Pay (Stellar CLI)
-                    </span>
-                    <CopyButton
-                      value={`stellar contract invoke --network testnet --source-account tenor-user --send=yes --id ${c.creditRouter} -- borrow_and_pay --user ${activeAccount} --borrow_amount ${metrics.borrow7.toString()} --recipient ${recipient}`}
-                    />
-                  </div>
-                  <pre className="overflow-x-auto font-mono text-[11px] text-ink">
-                    {`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- borrow_and_pay --user ${activeAccount} --borrow_amount ${metrics.borrow7.toString()} --recipient ${recipient}`}
-                  </pre>
-                </div>
+                <CliDrawer
+                  title="Borrow-to-Pay Execution Command (Stellar CLI)"
+                  open={borrowDrawerOpen}
+                  onToggle={() => setBorrowDrawerOpen((v) => !v)}
+                  command={`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- borrow_and_pay --user ${activeAccount} --borrow_amount ${metrics.borrow7.toString()} --recipient ${recipient}`}
+                />
               </div>
 
               {/* Repay & Atomic Deleverage */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-hairline bg-surface p-5 space-y-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-hairline bg-surface p-5 shadow-card space-y-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold">Repay Debt</h3>
-                    <span className="text-[10px] font-semibold text-emerald-700 uppercase">
+                    <div>
+                      <h3 className="text-sm font-semibold">Repay Debt</h3>
+                      <p className="text-xs text-muted">Never blocked—open even when Paused</p>
+                    </div>
+                    <span className="rounded-full border border-emerald-200 bg-sage-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-sage-700">
                       Always Open
                     </span>
                   </div>
@@ -842,46 +1023,64 @@ export function TenorApp() {
                     min="0"
                     value={repayAmount}
                     onChange={(e) => setRepayAmount(e.target.value)}
-                    className="w-full rounded-lg border border-hairline bg-canvas px-3 py-2 font-mono text-sm tabular-nums"
+                    className="w-full rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 font-mono text-base font-semibold tabular-nums focus:border-ink focus:bg-surface focus:outline-none"
                   />
-                  <CopyButton
-                    label="Copy Repay CLI"
-                    value={`stellar contract invoke --network testnet --source-account tenor-user --send=yes --id ${c.creditRouter} -- repay_debt --user ${activeAccount} --amount ${BigInt(Math.round((Number.parseFloat(repayAmount) || 0) * 1e7)).toString()}`}
+                  <CliDrawer
+                    title="Show Repay CLI Command"
+                    command={`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- repay_debt --user ${activeAccount} --amount ${BigInt(Math.round((Number.parseFloat(repayAmount) || 0) * 1e7)).toString()}`}
                   />
                 </div>
 
-                <div className="rounded-xl border border-hairline bg-surface p-5 space-y-3">
+                <div className="rounded-2xl border border-hairline bg-surface p-5 shadow-card space-y-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold">Atomic Deleverage</h3>
-                    <Sparkles className="h-4 w-4 text-muted" />
+                    <div>
+                      <h3 className="text-sm font-semibold">1-Tx Atomic Deleverage</h3>
+                      <p className="text-xs text-muted">
+                        Withdraw tTBILL → redeem at NAV → repay Blend
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 text-[10px] font-semibold uppercase text-muted">
+                      Auto-Protect Path
+                    </span>
                   </div>
-                  <p className="text-xs text-muted">
-                    Withdraw <span className="font-mono">tTBILL</span> → redeem → repay Blend in 1 tx.
-                  </p>
                   <input
                     type="number"
                     min="0"
                     value={deleverageShares}
                     onChange={(e) => setDeleverageShares(e.target.value)}
-                    className="w-full rounded-lg border border-hairline bg-canvas px-3 py-2 font-mono text-sm tabular-nums"
+                    className="w-full rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 font-mono text-base font-semibold tabular-nums focus:border-ink focus:bg-surface focus:outline-none"
                   />
-                  <CopyButton
-                    label="Copy Deleverage CLI"
-                    value={`stellar contract invoke --network testnet --source-account tenor-user --send=yes --id ${c.creditRouter} -- atomic_deleverage --user ${activeAccount} --shares_to_redeem ${BigInt(Math.round((Number.parseFloat(deleverageShares) || 0) * 1e7)).toString()}`}
+                  <CliDrawer
+                    title="Show Atomic Deleverage CLI Command"
+                    command={`stellar contract invoke --network testnet --source-account tenor-user --send=yes \\\n  --id ${c.creditRouter} \\\n  -- atomic_deleverage --user ${activeAccount} --shares_to_redeem ${BigInt(Math.round((Number.parseFloat(deleverageShares) || 0) * 1e7)).toString()}`}
                   />
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
 
-          {/* TAB 5: ORACLE & GUARD STATUS */}
+          {/* ============================================================== */}
+          {/* TAB 5: ORACLE & GUARD (SIMULATOR + LIVE TESTNET + LIVE MAINNET)*/}
+          {/* ============================================================== */}
           {tab === "oracle" && (
-            <div className="space-y-5">
-              {/* Testnet nav-oracle telemetry */}
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-4">
+            <motion.div
+              key="oracle"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="space-y-6"
+            >
+              {/* Interactive Weekend & Divergence Simulator */}
+              <OracleSimulator currentLtvBps={metrics.ltvBps} />
+
+              {/* Live Testnet SEP-40 NAV Oracle Telemetry */}
+              <div className="rounded-2xl border border-hairline bg-surface p-6 shadow-card space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-semibold">Testnet NAV Oracle (SEP-40)</h2>
+                    <h2 className="font-serif text-2xl tracking-tight">
+                      Live Testnet <span className="font-mono text-lg">nav-oracle</span> (SEP-40)
+                    </h2>
                     <p className="font-mono text-xs text-muted">
                       {data?.manifest.contracts.navOracle}
                     </p>
@@ -890,126 +1089,121 @@ export function TenorApp() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-lg border border-hairline bg-canvas p-3">
-                    <span className="block text-[11px] text-muted">Accrued NAV (tTBILL)</span>
-                    <span className="mt-1 block font-mono text-sm font-semibold tabular-nums">
-                      {formatNavPrice(BigInt(data?.guardReport?.accrued_price ?? "0"))}
-                    </span>
-                  </div>
-                  <div className="rounded-lg border border-hairline bg-canvas p-3">
-                    <span className="block text-[11px] text-muted">External Median</span>
-                    <span className="mt-1 block font-mono text-sm font-semibold tabular-nums">
-                      {data?.guardReport?.external_median
+                  {[
+                    {
+                      label: "Accrued NAV (tTBILL)",
+                      val: formatNavPrice(BigInt(data?.guardReport?.accrued_price ?? "0")),
+                    },
+                    {
+                      label: "External Median",
+                      val: data?.guardReport?.external_median
                         ? formatNavPrice(BigInt(data.guardReport.external_median))
-                        : "—"}
-                    </span>
-                  </div>
-                  <div className="rounded-lg border border-hairline bg-canvas p-3">
-                    <span className="block text-[11px] text-muted">Deviation</span>
-                    <span className="mt-1 block font-mono text-sm font-semibold tabular-nums">
-                      {data?.guardReport?.deviation_bps ?? 0} bps (max 150)
-                    </span>
-                  </div>
-                  <div className="rounded-lg border border-hairline bg-canvas p-3">
-                    <span className="block text-[11px] text-muted">NAV Age · Sources</span>
-                    <span className="mt-1 block font-mono text-sm font-semibold tabular-nums">
-                      {formatAge(BigInt(data?.guardReport?.nav_age_secs ?? "0"))} ·{" "}
-                      {data?.guardReport?.fresh_sources ?? 0}/{data?.guardReport?.total_sources ?? 0}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
-                    <div className="font-semibold text-emerald-900">1. Normal (≤ 30h)</div>
-                    <p className="mt-1 text-emerald-800">
-                      New borrows allowed up to <strong>80% LTV</strong>. Smooth accrual every 300s.
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
-                    <div className="font-semibold text-amber-900">2. StaleTightened (30h–84h)</div>
-                    <p className="mt-1 text-amber-800">
-                      Weekend mode: new borrows capped at <strong>60% LTV</strong>. No false Blend
-                      liquidations.
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-red-200 bg-red-50/70 p-3">
-                    <div className="font-semibold text-red-900">3. Paused (&gt; 84h or &gt; 1.5% dev)</div>
-                    <p className="mt-1 text-red-800">
-                      New borrows <strong>halted (0% LTV)</strong>. Repay &amp; Auto-Protect stay open.
-                    </p>
-                  </div>
+                        : "—",
+                    },
+                    {
+                      label: "Source Deviation",
+                      val: `${data?.guardReport?.deviation_bps ?? 0} bps`,
+                    },
+                    {
+                      label: "NAV Age · Feeds",
+                      val: `${formatAge(BigInt(data?.guardReport?.nav_age_secs ?? "0"))} · ${data?.guardReport?.fresh_sources ?? 0}/${data?.guardReport?.total_sources ?? 0}`,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-xl border border-hairline bg-canvas p-3.5"
+                    >
+                      <span className="block text-[11px] text-muted">{item.label}</span>
+                      <span className="mt-1 block font-mono text-sm font-semibold tabular-nums text-ink">
+                        {item.val}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* LIVE STELLAR MAINNET VERIFICATION */}
-              <div className="rounded-xl border border-hairline bg-surface p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Live Stellar Mainnet Proof Table */}
+              <div className="obsidian-vault vault-grid rounded-3xl p-6 text-white shadow-obsidian space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <Shield className="h-4 w-4 text-ink" />
-                      <h2 className="text-base font-semibold">Live Stellar Mainnet Oracle Feeds</h2>
+                      <Globe className="h-4 w-4 text-emerald-400" />
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
+                        Live Stellar Mainnet Telemetry
+                      </span>
                     </div>
-                    <p className="mt-1 text-xs text-muted">
-                      Queried directly from <span className="font-mono">mainnet.sorobanrpc.com</span>{" "}
-                      — demonstrating real-world daily NAV staleness on Ondo{" "}
-                      <span className="font-mono">USDY</span> &amp; Centrifuge{" "}
-                      <span className="font-mono">deJTRSY</span> vs continuous{" "}
-                      <span className="font-mono">USDC</span> feeds.
+                    <h2 className="mt-1 font-serif text-2xl tracking-tight text-white">
+                      Why Daily RWA NAVs Break DeFi Lending
+                    </h2>
+                    <p className="mt-1 text-xs text-white/65">
+                      Queried directly from <span className="font-mono">mainnet.sorobanrpc.com</span>
+                      . Notice how institutional T-bills (<span className="font-mono">USDY</span>,{" "}
+                      <span className="font-mono">deJTRSY</span>) sit hours stale between daily
+                      publishes while <span className="font-mono">USDC</span> updates every few
+                      minutes.
                     </p>
                   </div>
-                  <span className="rounded bg-ink px-2 py-0.5 text-[10px] font-semibold text-white">
-                    LIVE MAINNET
-                  </span>
                 </div>
 
                 {data?.mainnetError ? (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  <p className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
                     Mainnet RPC temporarily unavailable: {data.mainnetError}
                   </p>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto rounded-2xl border border-white/10 bg-black/25">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-hairline text-muted">
-                          <th className="py-2 font-medium">Asset</th>
-                          <th className="py-2 font-medium">Provider</th>
-                          <th className="py-2 font-medium">Decimals</th>
-                          <th className="py-2 font-medium">Live Price</th>
-                          <th className="py-2 font-medium">Last Published</th>
+                        <tr className="border-b border-white/10 text-white/50">
+                          <th className="px-4 py-3 font-medium">Asset</th>
+                          <th className="px-4 py-3 font-medium">Oracle</th>
+                          <th className="px-4 py-3 font-medium">Scale</th>
+                          <th className="px-4 py-3 font-medium">Live Price</th>
+                          <th className="px-4 py-3 font-medium">Freshness</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-hairline">
-                        {(data?.mainnetReadings ?? []).map((r, i) => (
-                          <tr key={`${r.symbol}-${r.provider}-${i}`}>
-                            <td className="py-2.5 font-mono font-semibold">{r.symbol}</td>
-                            <td className="py-2.5 text-muted">{r.provider}</td>
-                            <td className="py-2.5 font-mono text-muted">{r.decimals}</td>
-                            <td className="py-2.5 font-mono font-medium tabular-nums">
-                              ${formatUnits(BigInt(r.price), r.decimals, 6)}
-                            </td>
-                            <td className="py-2.5">
-                              <span
-                                className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
-                                  r.ageSecs > 3600
-                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                    : "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                                }`}
-                              >
-                                {formatAge(r.ageSecs)}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
+                      <tbody className="divide-y divide-white/10">
+                        {(data?.mainnetReadings ?? []).map((r, i) => {
+                          const isStale = r.ageSecs > 3600;
+                          return (
+                            <tr key={`${r.symbol}-${r.provider}-${i}`}>
+                              <td className="px-4 py-3 font-mono font-semibold text-white">
+                                {r.symbol}
+                              </td>
+                              <td className="px-4 py-3 text-white/70">{r.provider}</td>
+                              <td className="px-4 py-3 font-mono text-white/55">
+                                {r.decimals} dec
+                              </td>
+                              <td className="px-4 py-3 font-mono font-medium tabular-nums text-white">
+                                ${formatUnits(BigInt(r.price), r.decimals, 6)}
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] ${
+                                    isStale
+                                      ? "border border-amber-400/30 bg-amber-500/15 text-amber-200"
+                                      : "border border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      isStale ? "bg-amber-400" : "bg-emerald-400"
+                                    }`}
+                                  />
+                                  {formatAge(r.ageSecs)}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
                 )}
               </div>
-            </div>
+            </motion.div>
           )}
-        </main>
-      </div>
+        </AnimatePresence>
+      </main>
     </div>
   );
 }

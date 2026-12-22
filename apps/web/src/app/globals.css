@@ -6,9 +6,69 @@
   html,
   body {
     @apply bg-canvas text-ink antialiased;
+    background-image:
+      radial-gradient(at 14% 0%, rgba(11, 135, 91, 0.05) 0px, transparent 48%),
+      radial-gradient(at 88% 6%, rgba(17, 19, 17, 0.04) 0px, transparent 42%);
+    background-attachment: fixed;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Signature Obsidian Treasury Vault surface */
+.obsidian-vault {
+  background:
+    radial-gradient(120% 100% at 86% -10%, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0) 52%),
+    radial-gradient(90% 80% at 8% 110%, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 55%),
+    linear-gradient(155deg, #161917 0%, #0b0d0c 58%, #070807 100%);
+}
+
+/* Subtle dot-grid backdrop for virtual pass & oracle telemetry */
+.vault-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.paper-grid {
+  background-image: radial-gradient(rgba(17, 19, 17, 0.065) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Tactile range slider */
+input[type="range"].tenor-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #e5e3dc;
+  outline: none;
+}
+
+input[type="range"].tenor-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #111311;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].tenor-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].tenor-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #111311;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
 }

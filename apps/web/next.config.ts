@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
       fs: false,
       net: false,
       tls: false,
+      "@creit-tech/stellar-wallets-kit": false,
+      "@creit-tech/stellar-wallets-kit/modules/utils": false,
     };
     return config;
   },
