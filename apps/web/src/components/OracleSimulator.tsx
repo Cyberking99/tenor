@@ -7,15 +7,9 @@ import type { GuardStatus } from "@tenor/sdk";
 import { GuardBadge } from "./GuardBadge";
 import { LtvGauge } from "./LtvGauge";
 
-/**
- * Interactive What-If Guard Simulator demonstrating Tenor's nav-oracle state machine:
- *   - 0h..30h & dev <= 1.50% -> Normal (80% LTV)
- *   - 30h..84h & dev <= 1.50% -> StaleTightened (60% LTV, no false Blend liquidations)
- *   - >84h OR dev > 1.50% -> Paused (0% new borrows; repayments & Auto-Protect open)
- */
 export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
   const [navAgeHours, setNavAgeHours] = useState(14);
-  const [devBps, setDevBps] = useState(15); // 0.15%
+  const [devBps, setDevBps] = useState(15);
 
   const status: GuardStatus =
     navAgeHours > 84 || devBps > 150
@@ -35,21 +29,20 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
   ];
 
   return (
-    <div className="rounded-2xl border border-hairline bg-surface p-6 shadow-card space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="card-specular rounded-2xl border border-hairline bg-surface p-6 space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-ink" />
-            Interactive Guard Simulator (Matches On-Chain Logic)
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            Interactive Guard Simulator
           </span>
-          <h3 className="mt-1 font-serif text-2xl tracking-tight">
-            Test Weekend Staleness &amp; Oracle Divergence
+          <h3 className="mt-1 font-serif text-3xl tracking-tight text-ink">
+            Simulate Weekend Staleness &amp; Oracle Divergence
           </h3>
         </div>
         <GuardBadge status={status} />
       </div>
 
-      {/* Quick scenario preset buttons */}
       <div className="flex flex-wrap gap-2">
         {presets.map((p) => {
           const active = navAgeHours === p.age && devBps === p.dev;
@@ -61,10 +54,10 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
                 setNavAgeHours(p.age);
                 setDevBps(p.dev);
               }}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+              className={`min-h-[36px] whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors duration-100 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                 active
-                  ? "border-ink bg-ink text-white"
-                  : "border-hairline bg-canvas text-muted hover:border-ink/40 hover:text-ink"
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                  : "border-hairline bg-base text-muted hover:border-hairline-strong hover:text-ink"
               }`}
             >
               {p.label}
@@ -73,19 +66,20 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
         })}
       </div>
 
-      <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
+      <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-12">
         <div className="space-y-5 md:col-span-7">
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-ink">Time Since Last Issuer NAV Publish</span>
-              <span className="font-mono font-semibold tabular-nums">
+              <label htmlFor="sim-nav-age" className="font-medium text-ink">
+                Time since last issuer NAV publish
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-ink">
                 {navAgeHours}h{" "}
-                <span className="text-muted font-normal">
-                  (warn 30h · max 84h)
-                </span>
+                <span className="font-normal text-muted">(warn 30h · max 84h)</span>
               </span>
             </div>
             <input
+              id="sim-nav-age"
               type="range"
               min={0}
               max={96}
@@ -97,13 +91,16 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-ink">External Feed Median Deviation</span>
-              <span className="font-mono font-semibold tabular-nums">
+              <label htmlFor="sim-dev-bps" className="font-medium text-ink">
+                External feed median deviation
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-ink">
                 {(devBps / 100).toFixed(2)}%{" "}
-                <span className="text-muted font-normal">(pause &gt; 1.50%)</span>
+                <span className="font-normal text-muted">(pause &gt; 1.50%)</span>
               </span>
             </div>
             <input
+              id="sim-dev-bps"
               type="range"
               min={0}
               max={300}
@@ -118,12 +115,13 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
             key={status}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            className={`rounded-xl border p-3.5 text-xs leading-relaxed ${
+            transition={{ duration: 0.15, ease: [0, 0, 0.2, 1] }}
+            className={`rounded-xl border p-4 text-xs leading-relaxed ${
               status === "Paused"
-                ? "border-red-200 bg-red-50/80 text-red-900"
+                ? "border-red-500/30 bg-red-500/10 text-red-200"
                 : status === "StaleTightened"
-                  ? "border-amber-200 bg-amber-50/80 text-amber-900"
-                  : "border-emerald-200 bg-sage-50 text-sage-700"
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                  : "border-emerald-500/25 bg-emerald-500/10 text-emerald-200"
             }`}
           >
             {status === "Normal" && (
@@ -137,26 +135,21 @@ export function OracleSimulator({ currentLtvBps }: { currentLtvBps: number }) {
               <>
                 <strong>Weekend Stale Guard Active:</strong> New borrows tightened to{" "}
                 <strong>60% LTV</strong> (<span className="font-mono">RouterError #4</span> above
-                60%). Blend&apos;s SEP-40 liquidation price stays smooth—zero false weekend
-                liquidations.
+                60%). Blend&apos;s liquidation oracle stays smooth—zero false weekend liquidations.
               </>
             )}
             {status === "Paused" && (
               <>
                 <strong>Circuit Breaker Tripped:</strong> New borrows halted (
                 <span className="font-mono">RouterError #3</span>).{" "}
-                <strong>Repay &amp; Auto-Protect stay open 24/7.</strong>
+                <strong>Repay and Auto-Protect stay open 24/7.</strong>
               </>
             )}
           </motion.div>
         </div>
 
-        <div className="flex justify-center md:col-span-5">
-          <LtvGauge
-            ltvBps={currentLtvBps}
-            maxLtvBps={effectiveMaxLtvBps}
-            size={215}
-          />
+        <div className="flex justify-center rounded-xl border border-hairline bg-base p-5 md:col-span-5">
+          <LtvGauge ltvBps={currentLtvBps} maxLtvBps={effectiveMaxLtvBps} size={220} />
         </div>
       </div>
     </div>

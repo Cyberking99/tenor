@@ -3,24 +3,24 @@
 import { useEffect, useState } from "react";
 
 interface YieldTickerProps {
-  /** Base USD value scaled to 7 decimals (e.g. 800_0000000n = $800.00) */
   baseUsd7: bigint;
-  /** Annualized yield in basis points (e.g. 450 = 4.50% APY) */
   aprBps?: number;
 }
 
 /**
- * Displays the live Treasury savings balance with real-time sub-cent yield accrual
- * computed from the actual on-chain collateral balance and 4.50% stated APY.
+ * Live Treasury savings readout with sub-cent continuous accrual
+ * computed from the real on-chain Blend collateral value and stated 4.50% APY.
  */
 export function YieldTicker({ baseUsd7, aprBps = 450 }: YieldTickerProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
 
   useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (media.matches) return;
     const start = performance.now();
     const id = setInterval(() => {
       setElapsedMs(performance.now() - start);
-    }, 120);
+    }, 150);
     return () => clearInterval(id);
   }, [baseUsd7]);
 
@@ -37,11 +37,11 @@ export function YieldTicker({ baseUsd7, aprBps = 450 }: YieldTickerProps) {
   const microPart = dotIdx >= 0 ? formatted.slice(dotIdx + 3) : "0000";
 
   return (
-    <div className="flex items-baseline gap-0.5 tabular-nums">
-      <span className="font-serif text-5xl tracking-tight text-white sm:text-6xl">
+    <div className="flex items-baseline gap-1 tabular-nums">
+      <span className="font-serif text-5xl tracking-tight text-ink sm:text-6xl">
         ${mainPart}
       </span>
-      <span className="font-mono text-base font-medium text-emerald-400/80 sm:text-lg">
+      <span className="font-mono text-base font-medium text-emerald-400/90 sm:text-lg">
         {microPart}
       </span>
     </div>
